@@ -82,12 +82,13 @@ const STORAGE_KEYS = {
   localVisits: 'nav-station:local-visits',
 };
 
-// 访问统计：优先使用 Abacus 公共计数器（全局 PV），失败时降级为本地计数
+// 访问统计：优先使用 Abacus 公共计数器（全局 PV），失败时自动降级为本地计数
 const VISIT_COUNTER = {
   apiBase: 'https://abacus.jasoncameron.dev',
   namespace: 'millsguo-nav-station',
   key: 'visits',
   timeout: 4000,
+  retryDelay: 1200,
 };
 
 const MAX_RECENT = 8;
@@ -126,6 +127,8 @@ const els = {
   toast: $('toast'),
   visitCounter: $('visitCounter'),
   visitText: $('visitText'),
+  visitBadge: $('visitBadge'),
+  visitBadgeText: $('visitBadgeText'),
 };
 
 /* ---------------- 工具函数 ---------------- */
@@ -466,33 +469,83 @@ function bumpLocalVisits() {
 }
 
 function renderVisitCount(count, isGlobal) {
-  const formatted = count.toLocaleString('zh-CN');
-  els.visitText.textContent = `${isGlobal ? '本站累计访问' : '本机访问'} ${formatted} 次`;
-  els.visitCounter.dataset.source = isGlobal ? 'global' : 'local';
-  els.visitCounter.title = isGlobal
+  const formatted = Number(count).toLocaleString('zh-CN');
+  const label = isGlobal ? `本站累计访问 ${formatted} 次` : `本机访问 ${formatted} 次`;
+  const tip = isGlobal
     ? '站点级访问计数（由 Abacus 公共计数服务提供）'
-    : '当前处于本地兜底模式，仅统计本浏览器访问次数';
+    : '当前为本机计数（远程计数服务不可用时的本地兜底）';
+
+  if (els.visitText && els.visitCounter) {
+    els.visitText.textContent = label;
+    els.visitCounter.dataset.source = isGlobal ? 'global' : 'local';
+    els.visitCounter.title = tip;
+  }
+  if (els.visitBadge && els.visitBadgeText) {
+    els.visitBadgeText.textContent = formatted;
+    els.visitBadge.dataset.source = isGlobal ? 'global' : 'local';
+    els.visitBadge.title = `${label} · ${tip}`;
+    els.visitBadge.setAttribute('aria-label', label);
+  }
+}
+
+// 带硬超时的 fetch：即使浏览器未及时响应 abort，也保证在 timeout 内结束
+function fetchJSONWithTimeout(url, timeout) {
+  return new Promise((resolve, reject) => {
+    let settled = false;
+    const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    const finish = (fn, value) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      fn(value);
+    };
+    const timer = setTimeout(() => {
+      if (controller) controller.abort();
+      finish(reject, new Error('Request timeout'));
+    }, timeout);
+
+    fetch(url, {
+      signal: controller ? controller.signal : undefined,
+      cache: 'no-store',
+      credentials: 'omit',
+      referrerPolicy: 'no-referrer',
+    })
+      .then((res) => {
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        return res.json();
+      })
+      .then((data) => finish(resolve, data))
+      .catch((err) => finish(reject, err));
+  });
+}
+
+async function requestGlobalHit() {
+  const { apiBase, namespace, key } = VISIT_COUNTER;
+  const url = `${apiBase}/hit/${encodeURIComponent(namespace)}/${encodeURIComponent(key)}?t=${Date.now()}`;
+  const data = await fetchJSONWithTimeout(url, VISIT_COUNTER.timeout);
+  if (!data || typeof data.value !== 'number' || !Number.isFinite(data.value)) {
+    throw new Error('Invalid counter payload');
+  }
+  return data.value;
 }
 
 async function initVisitCounter() {
   const localCount = bumpLocalVisits();
   renderVisitCount(localCount, false);
 
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), VISIT_COUNTER.timeout);
-  try {
-    const url = `${VISIT_COUNTER.apiBase}/hit/${VISIT_COUNTER.namespace}/${VISIT_COUNTER.key}`;
-    const res = await fetch(url, { signal: controller.signal, cache: 'no-store' });
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    const data = await res.json();
-    if (typeof data.value !== 'number' || !Number.isFinite(data.value)) {
-      throw new Error('Invalid counter payload');
+  if (typeof fetch !== 'function') return;
+
+  // 远程失败时静默重试一次，成功则切换为全局计数，否则保持本机计数
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      const value = await requestGlobalHit();
+      renderVisitCount(value, true);
+      return;
+    } catch {
+      if (attempt === 0) {
+        await new Promise((resolve) => setTimeout(resolve, VISIT_COUNTER.retryDelay));
+      }
     }
-    renderVisitCount(data.value, true);
-  } catch {
-    renderVisitCount(localCount, false);
-  } finally {
-    clearTimeout(timer);
   }
 }
 

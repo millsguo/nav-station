@@ -192,6 +192,33 @@ code {
   gap: 10px;
 }
 
+.visit-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 38px;
+  padding: 0 13px;
+  font-size: 13px;
+  color: var(--text-secondary);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 11px;
+  backdrop-filter: blur(12px);
+  box-shadow: var(--shadow-sm);
+  font-variant-numeric: tabular-nums;
+  transition: color 0.2s ease, border-color 0.2s ease;
+}
+
+.visit-badge[data-source="global"] {
+  color: var(--text);
+  font-weight: 600;
+  border-color: rgba(79, 110, 247, 0.25);
+}
+
+.visit-badge[data-source="local"] .visit-icon {
+  color: var(--text-muted);
+}
+
 .icon-btn {
   display: inline-flex;
   align-items: center;
