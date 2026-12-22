@@ -697,6 +697,45 @@ code {
   margin: 0;
 }
 
+.visit-counter {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 14px;
+  padding: 7px 16px;
+  font-size: 13px;
+  color: var(--text-secondary);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  backdrop-filter: blur(12px);
+  box-shadow: var(--shadow-sm);
+  transition: border-color 0.2s ease, color 0.2s ease;
+}
+
+.visit-counter[data-source="global"] {
+  border-color: rgba(79, 110, 247, 0.28);
+}
+
+.visit-icon {
+  flex-shrink: 0;
+  color: var(--accent);
+}
+
+.visit-counter[data-source="local"] .visit-icon {
+  color: var(--text-muted);
+}
+
+.visit-counter[data-source="global"] .visit-text {
+  color: var(--text);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.visit-counter[data-source="local"] .visit-text {
+  font-variant-numeric: tabular-nums;
+}
+
 /* ============ Toast ============ */
 .toast {
   position: fixed;

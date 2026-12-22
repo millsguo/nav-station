@@ -79,6 +79,15 @@ const STORAGE_KEYS = {
   theme: 'nav-station:theme',
   engine: 'nav-station:engine',
   recent: 'nav-station:recent',
+  localVisits: 'nav-station:local-visits',
+};
+
+// 访问统计：优先使用 Abacus 公共计数器（全局 PV），失败时降级为本地计数
+const VISIT_COUNTER = {
+  apiBase: 'https://abacus.jasoncameron.dev',
+  namespace: 'millsguo-nav-station',
+  key: 'visits',
+  timeout: 4000,
 };
 
 const MAX_RECENT = 8;
@@ -115,6 +124,8 @@ const els = {
   siteCount: $('siteCount'),
   themeToggle: $('themeToggle'),
   toast: $('toast'),
+  visitCounter: $('visitCounter'),
+  visitText: $('visitText'),
 };
 
 /* ---------------- 工具函数 ---------------- */
@@ -440,6 +451,51 @@ function handleSubmit() {
   executeSearch(query, engine);
 }
 
+/* ---------------- 访问统计 ---------------- */
+
+function bumpLocalVisits() {
+  let count = 1;
+  try {
+    const saved = Number(localStorage.getItem(STORAGE_KEYS.localVisits));
+    count = Number.isFinite(saved) && saved > 0 ? Math.floor(saved) + 1 : 1;
+    localStorage.setItem(STORAGE_KEYS.localVisits, String(count));
+  } catch {
+    /* 隐私模式等场景下无法存储，仅显示当前一次 */
+  }
+  return count;
+}
+
+function renderVisitCount(count, isGlobal) {
+  const formatted = count.toLocaleString('zh-CN');
+  els.visitText.textContent = `${isGlobal ? '本站累计访问' : '本机访问'} ${formatted} 次`;
+  els.visitCounter.dataset.source = isGlobal ? 'global' : 'local';
+  els.visitCounter.title = isGlobal
+    ? '站点级访问计数（由 Abacus 公共计数服务提供）'
+    : '当前处于本地兜底模式，仅统计本浏览器访问次数';
+}
+
+async function initVisitCounter() {
+  const localCount = bumpLocalVisits();
+  renderVisitCount(localCount, false);
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), VISIT_COUNTER.timeout);
+  try {
+    const url = `${VISIT_COUNTER.apiBase}/hit/${VISIT_COUNTER.namespace}/${VISIT_COUNTER.key}`;
+    const res = await fetch(url, { signal: controller.signal, cache: 'no-store' });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const data = await res.json();
+    if (typeof data.value !== 'number' || !Number.isFinite(data.value)) {
+      throw new Error('Invalid counter payload');
+    }
+    renderVisitCount(data.value, true);
+  } catch {
+    renderVisitCount(localCount, false);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 /* ---------------- 精选站点渲染 ---------------- */
 
 function renderSites() {
@@ -581,6 +637,7 @@ function init() {
   bindEvents();
 
   els.input.focus({ preventScroll: true });
+  initVisitCounter();
 }
 
 init();
